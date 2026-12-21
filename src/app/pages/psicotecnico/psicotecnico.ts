@@ -1,454 +1,402 @@
 import {
-  AfterViewInit,
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
   ElementRef,
-  NgZone,
-  OnDestroy,
+  afterNextRender,
+  computed,
   inject,
   signal,
   viewChild,
 } from '@angular/core';
 import { Sidebar } from '../../core/components/sidebar/sidebar';
+import {
+  BALL_RADIUS,
+  BALL_Y,
+  FIELD_HEIGHT,
+  FIELD_WIDTH,
+  GAME_SECONDS,
+  PsicotecnicoEngine,
+  Side,
+  TRACK_HALF_WIDTH,
+} from './psicotecnico.engine';
 
 export type GameState = 'idle' | 'playing' | 'game_over';
 
-const CANVAS_WIDTH = 800;
-const CANVAS_HEIGHT = 500;
-
-const LEFT_BASE_X = 200;
-const RIGHT_BASE_X = 600;
-const TRACK_HALF_WIDTH = 42;
-const BALL_RADIUS = 11;
-const BALL_Y = Math.round(CANVAS_HEIGHT * 0.73); // ~365px from top
-
-// Cambia SPEED_MAX a un valor mayor que SPEED_INIT para aumentar la velocidad progresivamente
-const SPEED_INIT = 0.8;
-const SPEED_MAX = 0.8;
-const BALL_SPEED = 1.0;
-/** Minimum joystick deflection before registering input (avoids drift) */
+/** Minimum joystick deflection before registering input (avoids drift). */
 const GAMEPAD_DEADZONE = 0.12;
-/** Axis indices for a standard gamepad layout */
-const GAMEPAD_LEFT_STICK_X = 0;
-const GAMEPAD_RIGHT_STICK_X = 2;
-/** Button index for A (Xbox) / X (PlayStation) */
+/** Axis indices for a standard gamepad layout. */
+const GAMEPAD_AXIS: Record<Side, number> = { left: 0, right: 2 };
+/** Button index for A (Xbox) / X (PlayStation). */
 const GAMEPAD_START_BUTTON = 0;
-// Cambia AMPLITUDE_MAX a un valor mayor que AMPLITUDE_INIT para curvas progresivamente más cerradas
-const AMPLITUDE_INIT = 65;
-const AMPLITUDE_MAX = 65;
-const GAME_SECS = 60;
-/** Seconds at the start where the tracks are straight and amplitude ramps up */
-const WARMUP_SECS = 3;
 
-// Three incommensurate frequencies — combining them produces a non-repeating,
-// organic-looking path. Their ratio is not rational so the pattern never loops.
-const FREQUENCIES: [number, number, number] = [0.0095, 0.0221, 0.0389];
-// Relative contribution of each frequency component (must sum ≤ 1)
-const FREQUENCY_WEIGHTS: [number, number, number] = [0.55, 0.3, 0.15];
+/** Finger travel, in CSS pixels, from where it touched down to full speed. */
+const TOUCH_RANGE_PX = 44;
 
-const COLOR_BACKGROUND = '#1a1a1a';
-const COLOR_TRACK = '#cc2200';
-const COLOR_BALL_IN_TRACK = '#ffffff';
-const COLOR_BALL_OUT_OF_TRACK = '#ff7700';
+/** Rows of the track are sampled every this many logical units when drawing. */
+const DRAW_STEP = 6;
+/** Highest device pixel ratio the canvas renders at; more costs battery for no visible gain. */
+const MAX_PIXEL_RATIO = 2;
+/** Room the stage's neo border and offset shadow take around the canvas, in CSS pixels. */
+const STAGE_FRAME_PX = 12;
+
+const KEYS: Record<Side, { minus: string[]; plus: string[] }> = {
+  left: { minus: ['a', 'A'], plus: ['d', 'D'] },
+  right: { minus: ['ArrowLeft'], plus: ['ArrowRight'] },
+};
+const GAME_KEYS = ['a', 'A', 'd', 'D', 'ArrowLeft', 'ArrowRight', ' ', 'Enter'];
+
+/** Canvas colours, matching the Tailwind palette and the neo-brutalism borders. */
+const PALETTE = {
+  light: {
+    ground: '#fafafa', // neutral-50
+    divider: '#d4d4d4', // neutral-300
+    track: '#f98e40', // toronja-400
+    border: '#171717', // neutral-900
+    ball: '#fafafa',
+    ballOut: '#ef4444', // red-500
+  },
+  dark: {
+    ground: '#171717', // neutral-900
+    divider: '#404040', // neutral-700
+    track: '#e04f03', // toronja-600
+    border: '#a3a3a3', // neutral-400
+    ball: '#fafafa',
+    ballOut: '#f87171', // red-400
+  },
+};
+
+const RESULTS = [
+  { maxSeconds: 0, label: '¡Perfecto!', color: 'text-amber-600 dark:text-amber-300' },
+  { maxSeconds: 0.5, label: '¿Eres un robot?', color: 'text-purple-700 dark:text-purple-300' },
+  { maxSeconds: 2, label: 'Excelente', color: 'text-green-700 dark:text-green-400' },
+  { maxSeconds: 4, label: 'Muy bien', color: 'text-green-700 dark:text-green-300' },
+  { maxSeconds: 7, label: 'Bien', color: 'text-blue-700 dark:text-blue-300' },
+  { maxSeconds: 11, label: 'Pasable', color: 'text-yellow-700 dark:text-yellow-300' },
+  { maxSeconds: 16, label: 'Flojillo', color: 'text-orange-700 dark:text-orange-300' },
+  { maxSeconds: 22, label: 'Malo', color: 'text-red-600 dark:text-red-400' },
+  { maxSeconds: 30, label: 'Muy malo', color: 'text-red-700 dark:text-red-400' },
+  { maxSeconds: Infinity, label: 'Cómprate unas manos', color: 'text-red-800 dark:text-red-500' },
+];
+
+interface TouchPad {
+  pointerId: number;
+  originX: number;
+}
 
 @Component({
   selector: 'app-psicotecnico',
   imports: [Sidebar],
   templateUrl: './psicotecnico.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(window:keydown)': 'onKeydown($event)',
+    '(window:keyup)': 'onKeyup($event)',
+    '(window:blur)': 'keysHeld.clear()',
+    '(window:gamepadconnected)': 'gamepadConnected.set(true)',
+    '(window:gamepaddisconnected)': 'gamepadConnected.set(hasGamepad())',
+  },
 })
-export class Psicotecnico implements AfterViewInit, OnDestroy {
+export class Psicotecnico {
   private readonly destroyRef = inject(DestroyRef);
-  private readonly zone = inject(NgZone);
   private readonly canvasRef = viewChild.required<ElementRef<HTMLCanvasElement>>('gameCanvas');
+  private readonly stageAreaRef = viewChild.required<ElementRef<HTMLElement>>('stageArea');
 
-  protected sidebarOpen = signal(false);
-  protected gameState = signal<GameState>('idle');
-  protected timeLeft = signal(GAME_SECS);
-  protected gamepadConnected = signal(false);
-  /** Accumulated time (seconds) either ball has spent outside its track */
-  protected timeOutside = signal(0);
-  protected muted = signal(false);
+  protected readonly fieldAspectRatio = `${FIELD_WIDTH} / ${FIELD_HEIGHT}`;
+  protected readonly gameMinutes = GAME_SECONDS / 60;
+  protected readonly sides: readonly Side[] = ['left', 'right'];
+  protected readonly touchRangePx = TOUCH_RANGE_PX;
 
-  private ctx!: CanvasRenderingContext2D;
+  protected readonly sidebarOpen = signal(false);
+  protected readonly gameState = signal<GameState>('idle');
+  protected readonly muted = signal(false);
+  protected readonly gamepadConnected = signal(false);
+  /** Touch controls show on touch screens, or as soon as the screen is touched. */
+  protected readonly touchMode = signal(
+    typeof matchMedia === 'function' && matchMedia('(any-pointer: coarse)').matches
+  );
+  /** Stage size in CSS pixels, fitted to the available space keeping the field's aspect ratio. */
+  protected readonly stageSize = signal({ width: 0, height: 0 });
+
+  /** HUD values, rounded so they only change (and re-render) a few times per second. */
+  protected readonly secondsLeft = signal(GAME_SECONDS);
+  protected readonly tenthsOutside = signal(0);
+  /** Touch pad deflection, -1 … 1, to draw each pad's knob. */
+  protected readonly padAxis = signal<Record<Side, number>>({ left: 0, right: 0 });
+
+  protected readonly timeLeftLabel = computed(() => {
+    const seconds = this.secondsLeft();
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  });
+  protected readonly timeOutsideLabel = computed(
+    () => `${(this.tenthsOutside() / 10).toFixed(1)} s`
+  );
+  protected readonly result = computed(() => {
+    const seconds = this.tenthsOutside() / 10;
+    return RESULTS.find((result) => seconds <= result.maxSeconds)!;
+  });
+
+  protected readonly keysHeld = new Set<string>();
+  private readonly engine = new PsicotecnicoEngine();
+  private readonly touchPads: Record<Side, TouchPad | null> = { left: null, right: null };
+
+  private ctx: CanvasRenderingContext2D | null = null;
+  private pixelScale = 1;
   private animationFrameId = 0;
-  private timerInterval: ReturnType<typeof setInterval> | null = null;
+  private lastFrameTime = 0;
+  private startButtonWasPressed = true;
 
-  private scrollOffset = 0;
-  private speed = SPEED_INIT;
-  private amplitude = 0;
-  private warmupTimeElapsed = 0;
-  private elapsedSeconds = 0;
-
-  /** Random phase offsets per track per game — makes every session different */
-  private leftPhases: [number, number, number] = [0, 0, 0];
-  private rightPhases: [number, number, number] = [0, 0, 0];
-
-  /** Absolute X positions of each ball on the canvas */
-  private leftBallX = LEFT_BASE_X;
-  private rightBallX = RIGHT_BASE_X;
-
-  private keysHeld = new Set<string>();
-  private lastFrameTimestamp = 0;
-  /** setInterval handle for the lightweight gamepad polling that runs while idle/game_over */
-  private idleGamepadPollingInterval: ReturnType<typeof setInterval> | null = null;
-  /** Index of the connected gamepad in navigator.getGamepads() — set by gamepadconnected event */
-  private connectedGamepadIndex = -1;
-  /** Previous state of the start button — used for rising-edge detection */
-  private previousStartButtonState = false;
-
-  /** Created lazily on first user gesture to comply with browser autoplay policy */
+  /** Created lazily on the first user gesture to comply with the browser autoplay policy. */
   private audioContext: AudioContext | null = null;
   private beepOscillator: OscillatorNode | null = null;
-  private beepGainNode: GainNode | null = null;
+  private beepGain: GainNode | null = null;
 
-  private readonly onGamepadConnected = (event: Event) => {
-    this.connectedGamepadIndex = (event as GamepadEvent).gamepad.index;
-    this.previousStartButtonState = false;
-    this.zone.run(() => this.gamepadConnected.set(true));
-  };
+  constructor() {
+    this.engine.reset();
 
-  private readonly onGamepadDisconnected = (event: Event) => {
-    if ((event as GamepadEvent).gamepad.index === this.connectedGamepadIndex) {
-      this.connectedGamepadIndex = -1;
-    }
-    this.zone.run(() => this.gamepadConnected.set(navigator.getGamepads().some(Boolean)));
-  };
+    afterNextRender(() => {
+      this.ctx = this.canvasRef().nativeElement.getContext('2d');
+      const resizeObserver = new ResizeObserver(() => this.fitStage());
+      resizeObserver.observe(this.stageAreaRef().nativeElement);
+      const darkModeObserver = new MutationObserver(() => this.render());
+      darkModeObserver.observe(document.documentElement, { attributeFilter: ['class'] });
+      this.gamepadConnected.set(this.hasGamepad());
+      this.animationFrameId = requestAnimationFrame((time) => this.frame(time));
 
-  private readonly onKeydown = (event: KeyboardEvent) => {
-    if (['a', 'A', 'd', 'D', 'ArrowLeft', 'ArrowRight', ' ', 'Enter'].includes(event.key)) {
-      event.preventDefault();
-    }
-    this.keysHeld.add(event.key);
-    if ((event.key === ' ' || event.key === 'Enter') && this.gameState() !== 'playing') {
-      this.zone.run(() => this.startGame());
-    }
-  };
-
-  private readonly onKeyup = (event: KeyboardEvent) => {
-    this.keysHeld.delete(event.key);
-  };
-
-  ngAfterViewInit(): void {
-    const canvas = this.canvasRef().nativeElement;
-    this.ctx = canvas.getContext('2d')!;
-    window.addEventListener('keydown', this.onKeydown);
-    window.addEventListener('keyup', this.onKeyup);
-    window.addEventListener('gamepadconnected', this.onGamepadConnected);
-    window.addEventListener('gamepaddisconnected', this.onGamepadDisconnected);
-    this.renderFrame();
-    this.startIdleGamepadPolling();
-  }
-
-  ngOnDestroy(): void {
-    window.removeEventListener('keydown', this.onKeydown);
-    window.removeEventListener('keyup', this.onKeyup);
-    window.removeEventListener('gamepadconnected', this.onGamepadConnected);
-    window.removeEventListener('gamepaddisconnected', this.onGamepadDisconnected);
-    cancelAnimationFrame(this.animationFrameId);
-    this.stopIdleGamepadPolling();
-    this.clearTimer();
+      this.destroyRef.onDestroy(() => {
+        cancelAnimationFrame(this.animationFrameId);
+        resizeObserver.disconnect();
+        darkModeObserver.disconnect();
+        this.stopBeep();
+        void this.audioContext?.close();
+      });
+    });
   }
 
   protected startGame(): void {
-    this.clearTimer();
-    cancelAnimationFrame(this.animationFrameId);
-    this.stopIdleGamepadPolling();
-
-    this.scrollOffset = 0;
-    this.speed = SPEED_INIT;
-    this.amplitude = 0;
-    this.warmupTimeElapsed = 0;
-    this.elapsedSeconds = 0;
-    this.timeOutside.set(0);
-    this.timeLeft.set(GAME_SECS);
-    this.lastFrameTimestamp = 0;
-    this.stopBeep();
-
-    // AudioContext must be created after a user gesture (browser autoplay policy)
     this.audioContext ??= new AudioContext();
-
-    // New random phases every game — different curve pattern each run
-    const randomPhase = () => Math.random() * Math.PI * 2;
-    this.leftPhases = [randomPhase(), randomPhase(), randomPhase()];
-    this.rightPhases = [randomPhase(), randomPhase(), randomPhase()];
-
-    // Start balls at the center of their respective tracks
-    this.leftBallX = this.trackCenter(LEFT_BASE_X, BALL_Y, 0, this.leftPhases);
-    this.rightBallX = this.trackCenter(RIGHT_BASE_X, BALL_Y, 0, this.rightPhases);
-
+    this.engine.reset();
+    this.secondsLeft.set(GAME_SECONDS);
+    this.tenthsOutside.set(0);
+    this.lastFrameTime = 0;
     this.gameState.set('playing');
-
-    this.timerInterval = setInterval(() => {
-      this.elapsedSeconds++;
-      const remaining = GAME_SECS - this.elapsedSeconds;
-      this.zone.run(() => this.timeLeft.set(remaining));
-      const progress = this.elapsedSeconds / GAME_SECS;
-      this.speed = SPEED_INIT + (SPEED_MAX - SPEED_INIT) * progress;
-      this.amplitude = AMPLITUDE_INIT + (AMPLITUDE_MAX - AMPLITUDE_INIT) * progress;
-      if (remaining <= 0) this.zone.run(() => this.endGame());
-    }, 1000);
-
-    this.zone.runOutsideAngular(() => this.loop(performance.now()));
   }
 
-  private endGame(): void {
-    this.clearTimer();
-    cancelAnimationFrame(this.animationFrameId);
-    this.stopBeep();
-    this.gameState.set('game_over');
-    this.renderFrame();
-    this.startIdleGamepadPolling();
+  protected toggleMute(): void {
+    this.muted.update((muted) => !muted);
+    if (this.muted()) this.stopBeep();
   }
 
-  private clearTimer(): void {
-    if (this.timerInterval !== null) {
-      clearInterval(this.timerInterval);
-      this.timerInterval = null;
+  protected onKeydown(event: KeyboardEvent): void {
+    if (!GAME_KEYS.includes(event.key)) return;
+    // Let buttons and links keep their own Space / Enter behaviour.
+    const target = event.target as HTMLElement | null;
+    if ((event.key === ' ' || event.key === 'Enter') && target?.closest('button, a, input')) return;
+    if (this.sidebarOpen()) return;
+
+    event.preventDefault();
+    this.keysHeld.add(event.key);
+    if ((event.key === ' ' || event.key === 'Enter') && this.gameState() !== 'playing') {
+      this.startGame();
     }
   }
 
-  /** Returns the connected gamepad by stored index, or the first available one */
-  private getActiveGamepad(): Gamepad | null {
-    const gamepads = navigator.getGamepads();
-    if (this.connectedGamepadIndex >= 0) return gamepads[this.connectedGamepadIndex] ?? null;
-    for (const gamepad of gamepads) {
-      if (gamepad) return gamepad;
-    }
-    return null;
+  protected onKeyup(event: KeyboardEvent): void {
+    this.keysHeld.delete(event.key);
   }
 
-  /**
-   * Polls the start button at ~60 Hz using setInterval with rising-edge detection
-   * so a brief press is never missed. Runs while idle or game_over.
-   */
-  private startIdleGamepadPolling(): void {
-    this.stopIdleGamepadPolling();
-    this.previousStartButtonState = false;
-    this.idleGamepadPollingInterval = setInterval(() => {
-      const gamepad = this.getActiveGamepad();
-      const isPressed = gamepad?.buttons[GAMEPAD_START_BUTTON]?.pressed ?? false;
-      if (isPressed && !this.previousStartButtonState) {
-        this.zone.run(() => this.startGame());
-      }
-      this.previousStartButtonState = isPressed;
-    }, 16);
+  protected hasGamepad(): boolean {
+    return typeof navigator.getGamepads === 'function' && navigator.getGamepads().some(Boolean);
   }
 
-  private stopIdleGamepadPolling(): void {
-    if (this.idleGamepadPollingInterval !== null) {
-      clearInterval(this.idleGamepadPollingInterval);
-      this.idleGamepadPollingInterval = null;
+  protected onPadDown(event: PointerEvent, side: Side): void {
+    if (event.pointerType === 'touch') this.touchMode.set(true);
+    if (this.touchPads[side]) return;
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    this.touchPads[side] = { pointerId: event.pointerId, originX: event.clientX };
+    if (this.gameState() !== 'playing') this.startGame();
+  }
+
+  protected onPadMove(event: PointerEvent, side: Side): void {
+    const pad = this.touchPads[side];
+    if (pad?.pointerId !== event.pointerId) return;
+    const axis = Math.max(-1, Math.min(1, (event.clientX - pad.originX) / TOUCH_RANGE_PX));
+    this.padAxis.update((current) => ({ ...current, [side]: axis }));
+  }
+
+  protected onPadUp(event: PointerEvent, side: Side): void {
+    if (this.touchPads[side]?.pointerId !== event.pointerId) return;
+    this.touchPads[side] = null;
+    this.padAxis.update((current) => ({ ...current, [side]: 0 }));
+  }
+
+  protected onStagePointerDown(event: PointerEvent): void {
+    if (event.pointerType === 'touch') this.touchMode.set(true);
+  }
+
+  private frame(time: number): void {
+    this.animationFrameId = requestAnimationFrame((next) => this.frame(next));
+    this.pollStartButton();
+
+    if (this.gameState() === 'playing') {
+      const frameSeconds = this.lastFrameTime ? (time - this.lastFrameTime) / 1000 : 0;
+      this.lastFrameTime = time;
+      this.engine.advance(frameSeconds, this.readInput());
+
+      this.secondsLeft.set(Math.ceil(this.engine.timeLeft));
+      this.tenthsOutside.set(Math.floor(this.engine.timeOutside * 10));
+
+      const outside = this.engine.isOutside('left') || this.engine.isOutside('right');
+      if (outside && !this.engine.finished) this.startBeep();
+      else this.stopBeep();
+
+      if (this.engine.finished) this.gameState.set('game_over');
+      this.render();
     }
   }
 
-  private loop(timestamp: number): void {
-    if (this.gameState() !== 'playing') return;
+  /** Combined input for each ball: keyboard, gamepad sticks and touch pads add up. */
+  private readInput(): Record<Side, number> {
+    const gamepad = this.activeGamepad();
+    const pads = this.padAxis();
+    const axis = (side: Side) => {
+      let value = pads[side];
+      if (KEYS[side].minus.some((key) => this.keysHeld.has(key))) value -= 1;
+      if (KEYS[side].plus.some((key) => this.keysHeld.has(key))) value += 1;
+      const stick = gamepad?.axes[GAMEPAD_AXIS[side]] ?? 0;
+      if (Math.abs(stick) > GAMEPAD_DEADZONE) value += stick;
+      return value;
+    };
+    return { left: axis('left'), right: axis('right') };
+  }
 
-    const deltaTime = this.lastFrameTimestamp ? (timestamp - this.lastFrameTimestamp) / 1000 : 0;
-    this.lastFrameTimestamp = timestamp;
+  private activeGamepad(): Gamepad | null {
+    if (!this.gamepadConnected()) return null;
+    return navigator.getGamepads().find((gamepad) => gamepad !== null) ?? null;
+  }
 
-    // Ramp amplitude from 0 → AMPLITUDE_INIT during the warmup window
-    if (this.warmupTimeElapsed < WARMUP_SECS) {
-      this.warmupTimeElapsed = Math.min(WARMUP_SECS, this.warmupTimeElapsed + deltaTime);
-      this.amplitude = AMPLITUDE_INIT * (this.warmupTimeElapsed / WARMUP_SECS);
+  /** Starts a game on the rising edge of the gamepad's A / X button. */
+  private pollStartButton(): void {
+    const pressed = this.activeGamepad()?.buttons[GAMEPAD_START_BUTTON]?.pressed ?? false;
+    if (pressed && !this.startButtonWasPressed && this.gameState() !== 'playing') {
+      this.startGame();
     }
+    this.startButtonWasPressed = pressed;
+  }
 
-    this.scrollOffset += this.speed;
-
-    if (this.keysHeld.has('a') || this.keysHeld.has('A')) this.leftBallX -= BALL_SPEED;
-    if (this.keysHeld.has('d') || this.keysHeld.has('D')) this.leftBallX += BALL_SPEED;
-    if (this.keysHeld.has('ArrowLeft')) this.rightBallX -= BALL_SPEED;
-    if (this.keysHeld.has('ArrowRight')) this.rightBallX += BALL_SPEED;
-
-    // Gamepad: left stick → left ball, right stick → right ball
-    const gamepad = this.getActiveGamepad();
-    if (gamepad) {
-      const leftAxis = gamepad.axes[GAMEPAD_LEFT_STICK_X] ?? 0;
-      const rightAxis = gamepad.axes[GAMEPAD_RIGHT_STICK_X] ?? 0;
-      if (Math.abs(leftAxis) > GAMEPAD_DEADZONE) this.leftBallX += leftAxis * BALL_SPEED;
-      if (Math.abs(rightAxis) > GAMEPAD_DEADZONE) this.rightBallX += rightAxis * BALL_SPEED;
-    }
-
-    // Clamp balls to canvas
-    this.leftBallX = Math.max(BALL_RADIUS, Math.min(CANVAS_WIDTH - BALL_RADIUS, this.leftBallX));
-    this.rightBallX = Math.max(BALL_RADIUS, Math.min(CANVAS_WIDTH - BALL_RADIUS, this.rightBallX));
-
-    // Accumulate time outside track
-    const leftTrackCenter = this.trackCenter(
-      LEFT_BASE_X,
-      BALL_Y,
-      this.scrollOffset,
-      this.leftPhases
+  private fitStage(): void {
+    const area = this.stageAreaRef().nativeElement;
+    const scale = Math.max(
+      0,
+      Math.min(
+        (area.clientWidth - STAGE_FRAME_PX) / FIELD_WIDTH,
+        (area.clientHeight - STAGE_FRAME_PX) / FIELD_HEIGHT
+      )
     );
-    const rightTrackCenter = this.trackCenter(
-      RIGHT_BASE_X,
-      BALL_Y,
-      this.scrollOffset,
-      this.rightPhases
-    );
-    const leftBallOutOfTrack =
-      Math.abs(this.leftBallX - leftTrackCenter) > TRACK_HALF_WIDTH - BALL_RADIUS;
-    const rightBallOutOfTrack =
-      Math.abs(this.rightBallX - rightTrackCenter) > TRACK_HALF_WIDTH - BALL_RADIUS;
+    const width = Math.floor(FIELD_WIDTH * scale);
+    const height = Math.floor(FIELD_HEIGHT * scale);
+    this.stageSize.set({ width, height });
 
-    if ((leftBallOutOfTrack || rightBallOutOfTrack) && deltaTime > 0) {
-      this.zone.run(() => this.timeOutside.update((seconds) => seconds + deltaTime));
+    const canvas = this.canvasRef().nativeElement;
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    canvas.width = Math.max(1, Math.round(width * pixelRatio));
+    canvas.height = Math.max(1, Math.round(height * pixelRatio));
+    this.pixelScale = canvas.width / FIELD_WIDTH;
+    this.render();
+  }
+
+  private render(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const colors = document.documentElement.classList.contains('dark')
+      ? PALETTE.dark
+      : PALETTE.light;
+    const cssScale = this.pixelScale / Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    // Line widths are given in CSS pixels, like the neo-brutalism borders.
+    const px = (cssPixels: number) => cssPixels / cssScale;
+
+    ctx.setTransform(this.pixelScale, 0, 0, this.pixelScale, 0, 0);
+    ctx.fillStyle = colors.ground;
+    ctx.fillRect(0, 0, FIELD_WIDTH, FIELD_HEIGHT);
+
+    ctx.strokeStyle = colors.divider;
+    ctx.lineWidth = px(2);
+    ctx.setLineDash([px(10), px(10)]);
+    ctx.beginPath();
+    ctx.moveTo(FIELD_WIDTH / 2, 0);
+    ctx.lineTo(FIELD_WIDTH / 2, FIELD_HEIGHT);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    for (const side of ['left', 'right'] as const) {
+      this.drawTrack(ctx, side, colors, px(3));
+      this.drawBall(ctx, side, colors, px(3));
+    }
+  }
+
+  private drawTrack(
+    ctx: CanvasRenderingContext2D,
+    side: Side,
+    colors: (typeof PALETTE)['light'],
+    borderWidth: number
+  ): void {
+    const centers: number[] = [];
+    for (let y = 0; y <= FIELD_HEIGHT + DRAW_STEP; y += DRAW_STEP) {
+      centers.push(this.engine.trackCenter(side, y));
     }
 
-    // Start beep when any ball exits; stop it once all balls are back inside
-    if (leftBallOutOfTrack || rightBallOutOfTrack) {
-      this.startBeep();
-    } else {
-      this.stopBeep();
-    }
+    ctx.beginPath();
+    centers.forEach((x, i) => ctx.lineTo(x - TRACK_HALF_WIDTH, i * DRAW_STEP));
+    for (let i = centers.length - 1; i >= 0; i--)
+      ctx.lineTo(centers[i] + TRACK_HALF_WIDTH, i * DRAW_STEP);
+    ctx.closePath();
+    ctx.fillStyle = colors.track;
+    ctx.fill();
 
-    this.renderFrame();
-    this.animationFrameId = requestAnimationFrame((nextTimestamp) => this.loop(nextTimestamp));
+    ctx.strokeStyle = colors.border;
+    ctx.lineWidth = borderWidth;
+    ctx.lineJoin = 'round';
+    for (const edge of [-TRACK_HALF_WIDTH, TRACK_HALF_WIDTH]) {
+      ctx.beginPath();
+      centers.forEach((x, i) => ctx.lineTo(x + edge, i * DRAW_STEP));
+      ctx.stroke();
+    }
+  }
+
+  private drawBall(
+    ctx: CanvasRenderingContext2D,
+    side: Side,
+    colors: (typeof PALETTE)['light'],
+    borderWidth: number
+  ): void {
+    ctx.beginPath();
+    ctx.arc(this.engine.ballX[side], BALL_Y, BALL_RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = this.engine.isOutside(side) ? colors.ballOut : colors.ball;
+    ctx.fill();
+    ctx.strokeStyle = '#171717';
+    ctx.lineWidth = borderWidth;
+    ctx.stroke();
   }
 
   private startBeep(): void {
     if (!this.audioContext || this.beepOscillator || this.muted()) return;
-    this.beepGainNode = this.audioContext.createGain();
-    this.beepGainNode.gain.value = 0.25;
-    this.beepGainNode.connect(this.audioContext.destination);
+    this.beepGain = this.audioContext.createGain();
+    this.beepGain.gain.value = 0.2;
+    this.beepGain.connect(this.audioContext.destination);
     this.beepOscillator = this.audioContext.createOscillator();
     this.beepOscillator.frequency.value = 880;
-    this.beepOscillator.connect(this.beepGainNode);
+    this.beepOscillator.connect(this.beepGain);
     this.beepOscillator.start();
   }
 
   private stopBeep(): void {
-    if (!this.beepOscillator || !this.beepGainNode || !this.audioContext) return;
-    // Short fade-out to avoid an audible click when stopping abruptly
-    this.beepGainNode.gain.setValueAtTime(
-      this.beepGainNode.gain.value,
-      this.audioContext.currentTime
-    );
-    this.beepGainNode.gain.exponentialRampToValueAtTime(
-      0.001,
-      this.audioContext.currentTime + 0.04
-    );
-    this.beepOscillator.stop(this.audioContext.currentTime + 0.04);
+    if (!this.beepOscillator || !this.beepGain || !this.audioContext) return;
+    // Short fade-out to avoid an audible click.
+    const now = this.audioContext.currentTime;
+    this.beepGain.gain.setValueAtTime(this.beepGain.gain.value, now);
+    this.beepGain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+    this.beepOscillator.stop(now + 0.04);
     this.beepOscillator = null;
-    this.beepGainNode = null;
-  }
-
-  /**
-   * Returns the center X of a track at a given canvas Y coordinate.
-   * Uses three combined sinusoids with incommensurate frequencies so the
-   * curve never repeats and looks organic rather than mechanical.
-   */
-  private trackCenter(
-    baseX: number,
-    y: number,
-    scrollOffset: number,
-    phases: [number, number, number]
-  ): number {
-    const position = y + scrollOffset;
-    return (
-      baseX +
-      this.amplitude * FREQUENCY_WEIGHTS[0] * Math.sin(FREQUENCIES[0] * position + phases[0]) +
-      this.amplitude * FREQUENCY_WEIGHTS[1] * Math.sin(FREQUENCIES[1] * position + phases[1]) +
-      this.amplitude * FREQUENCY_WEIGHTS[2] * Math.sin(FREQUENCIES[2] * position + phases[2])
-    );
-  }
-
-  private drawTrack(baseX: number, phases: [number, number, number]): void {
-    const ctx = this.ctx;
-    ctx.beginPath();
-
-    // Left wall (top → bottom)
-    ctx.moveTo(this.trackCenter(baseX, 0, this.scrollOffset, phases) - TRACK_HALF_WIDTH, 0);
-    for (let y = 2; y <= CANVAS_HEIGHT; y += 2) {
-      ctx.lineTo(this.trackCenter(baseX, y, this.scrollOffset, phases) - TRACK_HALF_WIDTH, y);
-    }
-    // Right wall (bottom → top)
-    for (let y = CANVAS_HEIGHT; y >= 0; y -= 2) {
-      ctx.lineTo(this.trackCenter(baseX, y, this.scrollOffset, phases) + TRACK_HALF_WIDTH, y);
-    }
-
-    ctx.closePath();
-    ctx.fillStyle = COLOR_TRACK;
-    ctx.fill();
-  }
-
-  private drawBall(x: number, inTrack: boolean): void {
-    const ctx = this.ctx;
-    ctx.beginPath();
-    ctx.arc(x, BALL_Y, BALL_RADIUS, 0, Math.PI * 2);
-    ctx.fillStyle = inTrack ? COLOR_BALL_IN_TRACK : COLOR_BALL_OUT_OF_TRACK;
-    ctx.fill();
-  }
-
-  private renderFrame(): void {
-    const ctx = this.ctx;
-    ctx.fillStyle = COLOR_BACKGROUND;
-    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-
-    this.drawTrack(LEFT_BASE_X, this.leftPhases);
-    this.drawTrack(RIGHT_BASE_X, this.rightPhases);
-
-    const leftTrackCenter = this.trackCenter(
-      LEFT_BASE_X,
-      BALL_Y,
-      this.scrollOffset,
-      this.leftPhases
-    );
-    const rightTrackCenter = this.trackCenter(
-      RIGHT_BASE_X,
-      BALL_Y,
-      this.scrollOffset,
-      this.rightPhases
-    );
-    this.drawBall(
-      this.leftBallX,
-      Math.abs(this.leftBallX - leftTrackCenter) <= TRACK_HALF_WIDTH - BALL_RADIUS
-    );
-    this.drawBall(
-      this.rightBallX,
-      Math.abs(this.rightBallX - rightTrackCenter) <= TRACK_HALF_WIDTH - BALL_RADIUS
-    );
-  }
-
-  protected formatTime(seconds: number): string {
-    const total = Math.max(0, seconds);
-    const minutes = Math.floor(total / 60);
-    const secs = total % 60;
-    return `${minutes}:${String(secs).padStart(2, '0')}`;
-  }
-
-  protected formatTimeOutside(seconds: number): string {
-    return seconds.toFixed(1) + 's';
-  }
-
-  protected getResultLabel(): string {
-    const seconds = this.timeOutside();
-    if (seconds === 0) return '¡PERFECT!';
-    if (seconds < 0.5) return '¿Eres un robot?';
-    if (seconds < 2) return 'Excelente';
-    if (seconds < 4) return 'Muy bien';
-    if (seconds < 7) return 'Bien';
-    if (seconds < 11) return 'Pasable';
-    if (seconds < 16) return 'Flojillo';
-    if (seconds < 22) return 'Malo';
-    if (seconds < 30) return 'Muy malo';
-    return 'Comprate unas manos';
-  }
-
-  protected getResultColor(): string {
-    const seconds = this.timeOutside();
-    if (seconds === 0) return 'text-yellow-300';
-    if (seconds < 0.5) return 'text-purple-400';
-    if (seconds < 2) return 'text-green-400';
-    if (seconds < 4) return 'text-green-300';
-    if (seconds < 7) return 'text-blue-400';
-    if (seconds < 11) return 'text-yellow-400';
-    if (seconds < 16) return 'text-orange-400';
-    if (seconds < 22) return 'text-red-400';
-    if (seconds < 30) return 'text-red-500';
-    return 'text-red-600';
+    this.beepGain = null;
   }
 }
-

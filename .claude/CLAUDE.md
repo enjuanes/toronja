@@ -54,6 +54,11 @@ You are an expert in TypeScript, Angular, and scalable web application developme
   - Example: `class="bg-white dark:bg-gray-800"`
   - Example: `class="text-gray-900 dark:text-white"`
 - Use **Material Symbols Rounded** for all icons. Use `<span class="material-symbols-rounded">icon_name</span>`. Add the `filled` class for filled variants.
+- **Respect the existing design style** (neo-brutalism). Before creating anything new, reuse what already exists:
+  - The classes in `src/styles/neo-brutalism.css`: `neo-button`, `neo-card`, `static-neo-card`, their `-pressed` variants and `neo-slider`.
+  - The Tailwind patterns already used across the app (e.g. `rounded-lg`, `font-semibold`, `bg-neutral-50 dark:bg-neutral-900`).
+  - The fonts defined in the theme: Fredoka (`font-sans`) for text and Space Mono (`font-mono`) for numbers/code.
+- New shared classes are allowed when Tailwind is not enough, but they must follow the current scheme: put them in `src/styles/neo-brutalism.css`, name them `neo-*`, and drive colors/shadows through CSS variables defined in `:root` with their `html.dark` overrides.
 
 ## General
 

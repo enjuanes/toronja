@@ -21,7 +21,7 @@ const DEFAULT_RADIOS: RadioStation[] = [
   {
     emoji: '🍑',
     name: 'Motiva FM',
-    url: 'https://stream.motivafm.com/listen/motiva/motiva.mp3',
+    url: 'https://stream.guadigo.es/listen/motiva/motiva.mp3',
   },
   {
     emoji: '⚡',

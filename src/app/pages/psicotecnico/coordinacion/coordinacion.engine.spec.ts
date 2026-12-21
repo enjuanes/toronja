@@ -6,7 +6,7 @@ import {
   PsicotecnicoEngine,
   ROAD_SPEED_END,
   Side,
-} from './psicotecnico.engine';
+} from './coordinacion.engine';
 
 /** Deterministic random numbers, so two engines build the same road. */
 function seeded(seed: number): () => number {

@@ -1,0 +1,124 @@
+<main class="flex min-h-0 flex-1 flex-col items-center gap-5 p-4 pb-6">
+  <div #stageArea class="flex min-h-0 w-full flex-1 items-center justify-center">
+    <div
+      class="static-neo-card relative touch-none overflow-hidden rounded-2xl select-none"
+      (pointerdown)="gameState() === 'playing' && press($event.timeStamp)"
+    >
+      <canvas
+        #gameCanvas
+        class="block"
+        [style.width.px]="stageSize().width"
+        [style.height.px]="stageSize().height"
+        role="img"
+        aria-label="Una bolita baja por un carril y se esconde bajo un túnel que acaba en la meta"
+      ></canvas>
+
+      @if (gameState() === 'playing') {
+        <div class="pointer-events-none absolute inset-x-0 top-3 flex justify-center px-3">
+          @if (phase() === 'feedback' && lastTrial(); as trial) {
+            <p
+              class="static-neo-card rounded-xl bg-neutral-50 px-4 py-2 text-xl font-bold dark:bg-neutral-900"
+              [class]="trial.color"
+              role="status"
+            >
+              {{ trial.label }}
+            </p>
+          } @else if (phase() === 'ready') {
+            <p
+              class="static-neo-card rounded-xl bg-neutral-50 px-4 py-2 font-semibold dark:bg-neutral-900"
+            >
+              Intento {{ trialNumber() }} de {{ trialCount }}
+            </p>
+          }
+        </div>
+      } @else {
+        <div
+          class="absolute inset-0 flex items-center justify-center overflow-y-auto bg-amber-50/70 p-3 backdrop-blur-[2px] dark:bg-taupe-900/70"
+        >
+          <section
+            class="static-neo-card flex w-full max-w-xs flex-col items-center gap-4 rounded-2xl bg-neutral-50 p-5 text-center dark:bg-neutral-900"
+            [attr.role]="gameState() === 'game_over' ? 'status' : null"
+          >
+            @if (gameState() === 'idle') {
+              <h2 class="text-2xl font-semibold">Anticipación</h2>
+              <p class="text-sm">
+                La bolita se esconde bajo el túnel. Pulsa justo cuando creas que llega a la
+                <strong>meta</strong>.
+              </p>
+              <p class="text-sm">
+                Son {{ trialCount }} intentos, cada uno a una velocidad y con un túnel distinto.
+              </p>
+            } @else {
+              <h2 class="text-2xl font-semibold">Fin del test</h2>
+              <div class="flex flex-col gap-1">
+                <span class="text-3xl font-bold" [class]="result().color">{{
+                  result().label
+                }}</span>
+                <span class="text-sm text-neutral-600 dark:text-neutral-400">
+                  Error medio:
+                  <strong class="font-mono text-neutral-900 dark:text-white">{{
+                    meanErrorLabel()
+                  }}</strong>
+                </span>
+              </div>
+
+              <ol class="flex w-full flex-col gap-1 text-xs" aria-label="Resultado de cada intento">
+                @for (trial of trialViews(); track trial.number) {
+                  <li class="grid grid-cols-[1.25rem_1fr_1fr_5.5rem] items-center gap-1">
+                    <span class="font-mono text-neutral-600 dark:text-neutral-400">{{
+                      trial.number
+                    }}</span>
+                    <span class="flex h-3 justify-end" aria-hidden="true">
+                      @if (trial.early) {
+                        <span
+                          class="h-full rounded-l-full border-2 border-r-0 bg-blue-500 dark:border-neutral-400"
+                          [style.width.%]="trial.barPercent"
+                        ></span>
+                      }
+                    </span>
+                    <span class="flex h-3 border-l-2 dark:border-neutral-400" aria-hidden="true">
+                      @if (!trial.early) {
+                        <span
+                          class="h-full rounded-r-full border-2 border-l-0 bg-red-500 dark:border-neutral-400"
+                          [style.width.%]="trial.barPercent"
+                        ></span>
+                      }
+                    </span>
+                    <span class="text-left font-semibold" [class]="trial.color">{{
+                      trial.label
+                    }}</span>
+                  </li>
+                }
+              </ol>
+            }
+
+            @if (gameState() === 'idle') {
+              <p class="text-xs text-neutral-600 dark:text-neutral-400">
+                Para marcar, usa el botón de abajo, toca la pista o pulsa
+                <kbd class="rounded-md border-2 px-1 font-mono dark:border-neutral-400"
+                  >Espacio</kbd
+                >
+              </p>
+            }
+          </section>
+        </div>
+      }
+    </div>
+  </div>
+
+  <button
+    type="button"
+    data-press
+    class="neo-button bg-toronja-500 flex w-full max-w-sm shrink-0 touch-none items-center justify-center gap-2 rounded-2xl py-4 text-2xl font-bold text-white select-none"
+    (pointerdown)="press($event.timeStamp)"
+    (click)="onPressClick($event)"
+    (contextmenu)="$event.preventDefault()"
+  >
+    <span class="material-symbols-rounded filled text-3xl" aria-hidden="true">
+      {{
+        gameState() === 'playing' ? 'ads_click' : gameState() === 'idle' ? 'play_arrow' : 'replay'
+      }}
+    </span>
+    {{ gameState() === 'playing' ? '¡Ya!' : gameState() === 'idle' ? 'Comenzar' : 'Repetir' }}
+  </button>
+</main>

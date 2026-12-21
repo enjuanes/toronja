@@ -1,5 +1,5 @@
 /**
- * Frame-rate independent engine for the psicotécnico game.
+ * Frame-rate independent engine for the bimanual coordination test.
  *
  * Everything is expressed in logical units (the field is FIELD_WIDTH x FIELD_HEIGHT)
  * and in seconds, never in pixels or frames, so the game plays exactly the same on a
@@ -7,11 +7,11 @@
  * FIXED_STEP seconds; the renderer only reads the state.
  */
 
-export type Side = 'left' | 'right';
+import { BALL_RADIUS, FIELD_HEIGHT, FIELD_WIDTH } from '../psicotecnico.shared';
 
-/** Logical size of the playing field. The canvas scales it to fit the screen. */
-export const FIELD_WIDTH = 480;
-export const FIELD_HEIGHT = 600;
+export { BALL_RADIUS, FIELD_HEIGHT, FIELD_WIDTH };
+
+export type Side = 'left' | 'right';
 
 /** Horizontal centre of each lane when the road is straight. */
 export const LANE_CENTER: Record<Side, number> = {
@@ -25,7 +25,6 @@ const LANE_LIMITS: Record<Side, [number, number]> = {
 };
 
 export const TRACK_HALF_WIDTH = 40;
-export const BALL_RADIUS = 11;
 /** Vertical position of both balls; the road ahead is drawn above it. */
 export const BALL_Y = FIELD_HEIGHT * 0.78;
 

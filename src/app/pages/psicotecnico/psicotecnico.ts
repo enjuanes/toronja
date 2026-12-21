@@ -30,7 +30,12 @@ const GAMEPAD_AXIS: Record<Side, number> = { left: 0, right: 2 };
 /** Button index for A (Xbox) / X (PlayStation). */
 const GAMEPAD_START_BUTTON = 0;
 
-/** Finger travel, in CSS pixels, from where it touched down to full speed. */
+/**
+ * Touch control is direct, like a trackpad: the ball moves as soon as the finger does.
+ * TOUCH_GAIN is how far the ball moves on screen per pixel the finger moves.
+ */
+const TOUCH_GAIN = 1.5;
+/** How far, in CSS pixels, each pad's knob can show the finger's travel. */
 const TOUCH_RANGE_PX = 44;
 
 /** Rows of the track are sampled every this many logical units when drawing. */
@@ -82,6 +87,7 @@ const RESULTS = [
 interface TouchPad {
   pointerId: number;
   originX: number;
+  lastX: number;
 }
 
 @Component({
@@ -121,7 +127,7 @@ export class Psicotecnico {
   /** HUD values, rounded so they only change (and re-render) a few times per second. */
   protected readonly secondsLeft = signal(GAME_SECONDS);
   protected readonly tenthsOutside = signal(0);
-  /** Touch pad deflection, -1 … 1, to draw each pad's knob. */
+  /** Finger travel on each pad since it touched down, -1 … 1, to draw the pad's knob. */
   protected readonly padAxis = signal<Record<Side, number>>({ left: 0, right: 0 });
 
   protected readonly timeLeftLabel = computed(() => {
@@ -213,13 +219,25 @@ export class Psicotecnico {
     if (event.pointerType === 'touch') this.touchMode.set(true);
     if (this.touchPads[side]) return;
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    this.touchPads[side] = { pointerId: event.pointerId, originX: event.clientX };
+    this.touchPads[side] = {
+      pointerId: event.pointerId,
+      originX: event.clientX,
+      lastX: event.clientX,
+    };
     if (this.gameState() !== 'playing') this.startGame();
   }
 
   protected onPadMove(event: PointerEvent, side: Side): void {
     const pad = this.touchPads[side];
     if (pad?.pointerId !== event.pointerId) return;
+
+    const movedPx = event.clientX - pad.lastX;
+    pad.lastX = event.clientX;
+    const canvasScale = this.stageSize().width / FIELD_WIDTH;
+    if (this.gameState() === 'playing' && canvasScale > 0) {
+      this.engine.nudge(side, (movedPx * TOUCH_GAIN) / canvasScale);
+    }
+
     const axis = Math.max(-1, Math.min(1, (event.clientX - pad.originX) / TOUCH_RANGE_PX));
     this.padAxis.update((current) => ({ ...current, [side]: axis }));
   }
@@ -255,12 +273,11 @@ export class Psicotecnico {
     }
   }
 
-  /** Combined input for each ball: keyboard, gamepad sticks and touch pads add up. */
+  /** Combined input for each ball from the keyboard and gamepad sticks (touch moves balls directly). */
   private readInput(): Record<Side, number> {
     const gamepad = this.activeGamepad();
-    const pads = this.padAxis();
     const axis = (side: Side) => {
-      let value = pads[side];
+      let value = 0;
       if (KEYS[side].minus.some((key) => this.keysHeld.has(key))) value -= 1;
       if (KEYS[side].plus.some((key) => this.keysHeld.has(key))) value += 1;
       const stick = gamepad?.axes[GAMEPAD_AXIS[side]] ?? 0;

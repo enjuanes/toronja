@@ -96,4 +96,22 @@ describe('AnticipacionEngine', () => {
       expect(Math.max(...tunnels) - Math.min(...tunnels)).toBeGreaterThan(40);
     }
   });
+
+  it('has two or three especially slow trials with long tunnels, in a random order', () => {
+    const orders = new Set<string>();
+    for (let seed = 1; seed <= 30; seed++) {
+      const engine = new AnticipacionEngine(seeded(seed * 7_654_321));
+      engine.start(0);
+      const slow = engine.trials.filter((trial) => trial.speed < 80);
+      expect(slow.length).toBeGreaterThanOrEqual(2);
+      expect(slow.length).toBeLessThanOrEqual(3);
+      for (const trial of slow) {
+        expect(trial.tunnelLength).toBeGreaterThanOrEqual(250);
+        // Hidden long enough to be hard, but not endless.
+        expect(trial.tunnelLength / trial.speed).toBeLessThan(6.5);
+      }
+      orders.add(engine.trials.map((trial) => (trial.speed < 80 ? 'S' : 'n')).join(''));
+    }
+    expect(orders.size).toBeGreaterThan(10);
+  });
 });

@@ -19,9 +19,19 @@ export const TRIALS = 8;
 export const START_Y = 40;
 export const GOAL_Y = FIELD_HEIGHT - 70;
 
-/** Ball speeds in units per second; each game spreads its trials across this range. */
+/** Ball speeds in units per second; each game spreads its normal trials across this range. */
 const SPEED_MIN = 90;
 const SPEED_MAX = 260;
+/**
+ * Each game also has a few especially slow trials, the hard ones: the ball stays hidden
+ * for longer, so the speed has to be held in mind for longer.
+ */
+const SLOW_SPEED_MIN = 55;
+const SLOW_SPEED_MAX = 72;
+const SLOW_TRIALS_MIN = 2;
+const SLOW_TRIALS_MAX = 3;
+/** Slow trials get a long tunnel, from this length up to TUNNEL_MAX. */
+const SLOW_TUNNEL_MIN = 250;
 /** Tunnel lengths in units. */
 const TUNNEL_MIN = 130;
 const TUNNEL_MAX = 340;
@@ -151,22 +161,38 @@ export class AnticipacionEngine {
   }
 
   /**
-   * Speeds are spread evenly over the range (with some jitter) and shuffled, so every
-   * game mixes slow, medium and fast balls; each tunnel length is random within what
-   * keeps the ball in sight for MIN_VISIBLE_SECONDS.
+   * Each game mixes a random number of especially slow trials with normal ones. Normal
+   * speeds are spread evenly over their range (with some jitter) so every game has slow,
+   * medium and fast balls; then the order is shuffled. Each tunnel length is random
+   * within what keeps the ball in sight for MIN_VISIBLE_SECONDS, and long for slow balls.
    */
   private buildTrials(): Trial[] {
-    const band = (SPEED_MAX - SPEED_MIN) / TRIALS;
-    const speeds = Array.from({ length: TRIALS }, (_, i) => SPEED_MIN + band * (i + this.random()));
-    for (let i = speeds.length - 1; i > 0; i--) {
+    const slowCount =
+      SLOW_TRIALS_MIN + Math.floor(this.random() * (SLOW_TRIALS_MAX - SLOW_TRIALS_MIN + 1));
+    const normalCount = TRIALS - slowCount;
+    const band = (SPEED_MAX - SPEED_MIN) / normalCount;
+    const trials: Trial[] = [
+      ...Array.from({ length: slowCount }, () =>
+        this.buildTrial(
+          SLOW_SPEED_MIN + (SLOW_SPEED_MAX - SLOW_SPEED_MIN) * this.random(),
+          SLOW_TUNNEL_MIN
+        )
+      ),
+      ...Array.from({ length: normalCount }, (_, i) =>
+        this.buildTrial(SPEED_MIN + band * (i + this.random()), TUNNEL_MIN)
+      ),
+    ];
+    for (let i = trials.length - 1; i > 0; i--) {
       const j = Math.floor(this.random() * (i + 1));
-      [speeds[i], speeds[j]] = [speeds[j], speeds[i]];
+      [trials[i], trials[j]] = [trials[j], trials[i]];
     }
-    return speeds.map((speed) => {
-      const longest = Math.min(TUNNEL_MAX, GOAL_Y - START_Y - speed * MIN_VISIBLE_SECONDS);
-      const tunnelLength =
-        TUNNEL_MIN + (Math.max(TUNNEL_MIN, longest) - TUNNEL_MIN) * this.random();
-      return { speed, tunnelLength };
-    });
+    return trials;
+  }
+
+  private buildTrial(speed: number, shortestTunnel: number): Trial {
+    const longest = Math.min(TUNNEL_MAX, GOAL_Y - START_Y - speed * MIN_VISIBLE_SECONDS);
+    const shortest = Math.min(shortestTunnel, longest);
+    const tunnelLength = shortest + (Math.max(shortest, longest) - shortest) * this.random();
+    return { speed, tunnelLength };
   }
 }

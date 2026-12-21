@@ -32,10 +32,10 @@ export const BALL_Y = FIELD_HEIGHT * 0.78;
 export const GAME_SECONDS = 60;
 
 /** Road speed in units per second: it ramps linearly from start to end of the game. */
-const ROAD_SPEED_START = 95;
-export const ROAD_SPEED_END = 125;
+const ROAD_SPEED_START = 110;
+export const ROAD_SPEED_END = 145;
 /** Lateral speed of a ball at full input, in units per second. */
-export const BALL_SPEED = 175;
+export const BALL_SPEED = 215;
 
 /** Furthest a track's centre strays from its lane centre, in units. */
 const AMPLITUDE = 70;
@@ -48,10 +48,10 @@ const CURVE_FADE_IN_DISTANCE = 450;
  * its own waypoints from its own random sequence, so the two tracks never mirror each
  * other: that is the whole challenge.
  */
-const WAYPOINT_GAP_MIN = 140;
-const WAYPOINT_GAP_MAX = 300;
+const WAYPOINT_GAP_MIN = 110;
+const WAYPOINT_GAP_MAX = 230;
 /** Steepest change between two waypoints (sideways units per unit ahead): keeps every curve followable. */
-const MAX_WAYPOINT_SLOPE = 0.75;
+const MAX_WAYPOINT_SLOPE = 0.9;
 
 /** Simulation step: small enough that high refresh-rate screens stay smooth. */
 export const FIXED_STEP = 1 / 240;

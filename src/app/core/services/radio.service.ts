@@ -66,12 +66,12 @@ const DEFAULT_RADIOS: RadioStation[] = [
   {
     emoji: '⛓️',
     name: 'Cadena 100',
-    url: 'https://cadena100-cope.flumotion.com/chunks.m3u8',
+    url: 'https://cadena100-cope.flumotion.com/playlist.m3u8',
   },
   {
     emoji: '☎️',
     name: 'Cadena Dial',
-    url: 'https://25453.live.streamtheworld.com/CADENADIALAAC_SC',
+    url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/CADENADIALAAC.aac',
   },
   {
     emoji: '☢️',
@@ -94,6 +94,19 @@ const DEFAULT_RADIOS: RadioStation[] = [
     url: 'https://fallout.fm:8444/falloutfm2.ogg',
   },
 ];
+
+/**
+ * Default stream URLs that stopped working, mapped to their replacements. Stations are
+ * stored per browser, so the stored ones are updated when the radio page loads.
+ */
+const OUTDATED_URLS: Record<string, string> = {
+  'https://stream.motivafm.com/listen/motiva/motiva.mp3':
+    'https://stream.guadigo.es/listen/motiva/motiva.mp3',
+  'https://cadena100-cope.flumotion.com/chunks.m3u8':
+    'https://cadena100-cope.flumotion.com/playlist.m3u8',
+  'https://25453.live.streamtheworld.com/CADENADIALAAC_SC':
+    'https://playerservices.streamtheworld.com/api/livestream-redirect/CADENADIALAAC.aac',
+};
 
 @Injectable({ providedIn: 'root' })
 export class RadioService {
@@ -136,7 +149,25 @@ export class RadioService {
     const all = await this.getAll();
     if (all.length === 0) {
       await this.addDefaultRadios();
+    } else {
+      await this.updateOutdatedUrls(all);
     }
+  }
+
+  /** Replaces the stored URLs listed in OUTDATED_URLS with their working ones. */
+  private async updateOutdatedUrls(stations: RadioStation[]): Promise<void> {
+    const outdated = stations.filter((station) => Object.hasOwn(OUTDATED_URLS, station.url));
+    if (outdated.length === 0) return;
+    const db = await this.db.openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      for (const station of outdated) {
+        store.put({ ...station, url: OUTDATED_URLS[station.url] });
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
   }
 
   async addDefaultRadios(): Promise<void> {

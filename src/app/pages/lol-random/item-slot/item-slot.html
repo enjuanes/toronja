@@ -1,0 +1,21 @@
+<div
+  class="window static-neo-card w-full overflow-hidden rounded-xl bg-neutral-50 dark:bg-neutral-900"
+  [class.landed]="landed()"
+>
+  <div #strip class="will-change-transform" aria-hidden="true">
+    @for (cell of cells(); track $index) {
+      <div class="cell">
+        @if (cell) {
+          <img [src]="cell.icon" alt="" class="icon" />
+        } @else {
+          <span class="text-4xl font-bold text-neutral-500 dark:text-neutral-400">?</span>
+        }
+      </div>
+    }
+  </div>
+</div>
+<p class="line-clamp-2 min-h-8 text-center text-xs font-medium sm:min-h-10 sm:text-sm">
+  @if (item(); as item) {
+    <span class="name">{{ item.name }}</span>
+  }
+</p>

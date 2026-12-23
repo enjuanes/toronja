@@ -1,0 +1,68 @@
+:host {
+  --cell-size: 4.75rem;
+}
+
+@media (width >= 40rem) {
+  :host {
+    --cell-size: 6rem;
+  }
+}
+
+.window {
+  box-sizing: content-box;
+  width: calc(100% - 6px);
+  height: var(--cell-size);
+}
+
+.cell {
+  display: grid;
+  height: var(--cell-size);
+  place-items: center;
+}
+
+.icon {
+  width: 4rem;
+  height: 4rem;
+  border: var(--neo-button-border);
+  border-radius: 0.5rem;
+}
+
+.landed {
+  animation: land 0.45s cubic-bezier(0.2, 1.6, 0.4, 1);
+
+  & .icon {
+    animation: pop 0.45s cubic-bezier(0.2, 1.8, 0.4, 1);
+  }
+}
+
+.name {
+  animation: name 0.25s ease-out;
+}
+
+@keyframes land {
+  from {
+    background-color: var(--color-toronja-500);
+    transform: translateY(10px) scale(0.94);
+  }
+}
+
+@keyframes pop {
+  from {
+    transform: scale(1.5) rotate(-12deg);
+  }
+}
+
+@keyframes name {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landed,
+  .landed .icon,
+  .name {
+    animation: none;
+  }
+}

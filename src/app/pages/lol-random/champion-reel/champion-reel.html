@@ -1,0 +1,36 @@
+<div aria-hidden="true">
+  <ul #strip class="strip">
+    @for (tile of tiles(); track tile.key) {
+      <li class="tile">
+        @if (tile.champion; as champion) {
+          <img [src]="champion.icon" alt="" class="size-full scale-110 object-cover" />
+        } @else {
+          <span class="text-5xl font-bold text-neutral-500 dark:text-neutral-400">?</span>
+        }
+      </li>
+    }
+  </ul>
+
+  <div class="frame"></div>
+  <div #pointer class="pointer"></div>
+</div>
+
+@if (winner(); as winner) {
+  <div class="splash" [class.open]="open()">
+    <img [src]="winner.splash" alt="" class="splash-image" />
+    @if (open()) {
+      <div class="absolute bottom-3 left-3 max-w-[calc(100%-2rem)] sm:bottom-5 sm:left-5">
+        <h2
+          class="stamp static-neo-card w-fit rounded-xl bg-neutral-50 px-4 py-1 text-3xl font-bold sm:text-5xl dark:bg-neutral-900"
+        >
+          {{ winner.champion.name }}
+        </h2>
+        <p
+          class="stamp stamp-late bg-toronja-200 dark:bg-toronja-900 mt-1 ml-3 w-fit rounded-lg border-2 border-neutral-900 px-3 py-0.5 text-sm font-medium first-letter:uppercase sm:text-base dark:border-neutral-400"
+        >
+          {{ winner.champion.title }}
+        </p>
+      </div>
+    }
+  </div>
+}

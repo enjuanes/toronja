@@ -55,6 +55,13 @@ export const PAGES = [
     code: 'psicotecnico',
     cardBackground: 'bg-neutral-500/40',
   },
+  {
+    title: 'LoL Random',
+    description: 'Campeón y build al azar para League of Legends',
+    icon: 'casino',
+    code: 'lol-random',
+    cardBackground: 'bg-emerald-500/40',
+  },
 ] as const;
 
 export const CHRONOMETER_START_KEY = 'CHRONOMETER_START';

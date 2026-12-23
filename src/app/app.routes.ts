@@ -75,4 +75,9 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/psicotecnico/psicotecnico').then((m) => m.Psicotecnico),
     title: 'Psicotécnico',
   },
+  {
+    path: 'lol-random',
+    loadComponent: () => import('./pages/lol-random/lol-random').then((m) => m.LolRandom),
+    title: 'LoL Random',
+  },
 ];

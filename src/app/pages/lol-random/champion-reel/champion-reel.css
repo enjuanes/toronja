@@ -1,0 +1,128 @@
+:host {
+  --tile-size: 7rem;
+  --tile-gap: 0.75rem;
+  --tile-step: calc(var(--tile-size) + var(--tile-gap));
+}
+
+@media (width >= 40rem) and (height >= 45rem) {
+  :host {
+    --tile-size: 10rem;
+    --tile-gap: 1rem;
+  }
+}
+
+.strip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  gap: var(--tile-gap);
+  /* Starts centered on the seventh of the thirteen mystery tiles. */
+  transform: translate3d(calc(var(--tile-step) * -6 - var(--tile-size) / 2), -50%, 0);
+  will-change: transform;
+}
+
+.tile {
+  display: grid;
+  flex: none;
+  width: var(--tile-size);
+  height: var(--tile-size);
+  place-items: center;
+  overflow: hidden;
+  border: var(--neo-card-border);
+  border-radius: 1rem;
+  background-color: color-mix(in oklab, var(--color-toronja-500) 15%, transparent);
+}
+
+/* Highlights the tile under the pointer. */
+.frame {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--tile-size) + 0.75rem);
+  height: calc(var(--tile-size) + 0.75rem);
+  border: 5px solid var(--color-toronja-500);
+  border-radius: 1.25rem;
+  transform: translate(-50%, -50%);
+}
+
+.pointer {
+  position: absolute;
+  top: calc(50% - var(--tile-size) / 2 - 2rem);
+  left: calc(50% - 1.25rem);
+  width: 2.5rem;
+  height: 2.25rem;
+  background-color: var(--neo-border-color);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  transform-origin: 50% 0;
+
+  &::after {
+    position: absolute;
+    inset: 3px 6px 7px;
+    background-color: var(--color-toronja-500);
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+    content: '';
+  }
+}
+
+/* The splash art opens from the chosen tile until it fills the stage. */
+.splash {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  clip-path: inset(calc(50% - var(--tile-size) / 2) round 1rem);
+  transition:
+    clip-path 0.35s cubic-bezier(0.7, 0, 0.3, 1),
+    visibility 0s 0.35s;
+
+  &.open {
+    visibility: visible;
+    clip-path: inset(0 round 0);
+    transition:
+      clip-path 0.7s cubic-bezier(0.8, 0, 0.15, 1),
+      visibility 0s;
+  }
+}
+
+.splash-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 20%;
+  transform: scale(1.5);
+  transition: transform 1.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  .open > & {
+    transform: scale(1);
+  }
+}
+
+.stamp {
+  animation: stamp 0.35s 0.55s cubic-bezier(0.2, 1.4, 0.4, 1) backwards;
+  rotate: -2deg;
+}
+
+.stamp-late {
+  animation-delay: 0.75s;
+  rotate: 1deg;
+}
+
+@keyframes stamp {
+  from {
+    opacity: 0;
+    transform: scale(2.4) rotate(-8deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash,
+  .splash.open,
+  .splash-image {
+    transition: none;
+  }
+
+  .stamp {
+    animation: none;
+  }
+}
